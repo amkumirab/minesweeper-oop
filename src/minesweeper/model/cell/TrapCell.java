@@ -1,9 +1,12 @@
 package minesweeper.model.cell;
 
+import java.util.Objects;
+
 import minesweeper.interfaces.Explodable;
 import minesweeper.model.Board;
 import minesweeper.model.Board.CellRevealOutcome;
 import minesweeper.model.Player;
+import minesweeper.model.Debuff;
 
 /**
  * A cell that hides a trap.  Unlike a mine, a trap may apply a variety of
@@ -12,7 +15,7 @@ import minesweeper.model.Player;
  * Inheritance  : extends Cell.
  * Subtyping    : implements Explodable — shares the "dangerous cell" contract
  *                with MineCell without duplicate code.
- * Polymorphism : explode() has its own behaviour distinct from MineCell.
+ * Polymorphism : the onReveal() override applies a trap effect rather than always taking a life.
  * Extensibility: TrapEffect keeps the supported effects centralized and explicit.
  */
 public class TrapCell extends Cell implements Explodable {
@@ -20,7 +23,7 @@ public class TrapCell extends Cell implements Explodable {
     // ── inner enum ───────────────────────────────────────────────────────────
 
     /**
-     * New constants must also be handled by explode(Player).
+     * New constants must also be handled by triggerEffect(Player).
      */
     public enum TrapEffect {
         LOSE_LIFE(
@@ -28,10 +31,10 @@ public class TrapCell extends Cell implements Explodable {
                 "You lose one life! ❤ Gone."),
         REVEAL_RANDOM_MINE(
                 "Mine Spotlight",
-                "A random hidden mine is forced onto the board! 👁"),
+                "Tries to expose one unflagged hidden mine. 👁"),
         FREEZE_NEXT_MOVE(
                 "Freeze",
-                "Your next move is frozen — a random unrevealed safe cell gets revealed instead! 🧊");
+                "Your next eligible reveal tries to open a random unflagged normal cell instead. 🧊");
 
         private final String displayName;
         private final String description;
@@ -54,7 +57,7 @@ public class TrapCell extends Cell implements Explodable {
 
     public TrapCell(int row, int col, TrapEffect effect) {
         super(row, col);
-        this.effect    = effect;
+        this.effect    = Objects.requireNonNull(effect, "effect");
         this.triggered = false;
     }
 
@@ -66,7 +69,7 @@ public class TrapCell extends Cell implements Explodable {
 
     @Override
     protected CellRevealOutcome onReveal(Player player, Board<? extends Cell> board) {
-        explode(player);
+        triggerEffect(player);
         return CellRevealOutcome.TRAP;
     }
 
@@ -75,13 +78,21 @@ public class TrapCell extends Cell implements Explodable {
 
     // ── Explodable ───────────────────────────────────────────────────────────
 
+    /** Triggers a detached trap without opening it. A spent trap cannot be installed. */
     @Override
     public void explode(Player player) {
+        requireUnplaced();
+        triggerEffect(player);
+    }
+
+    private void triggerEffect(Player player) {
+        Objects.requireNonNull(player, "player");
+        if (triggered) return;
         this.triggered = true;
         switch (effect) {
             case LOSE_LIFE         -> player.loseLife();
-            case REVEAL_RANDOM_MINE -> player.addDebuff("REVEAL_MINE");
-            case FREEZE_NEXT_MOVE   -> player.addDebuff("FREEZE");
+            case REVEAL_RANDOM_MINE -> player.addDebuff(Debuff.REVEAL_MINE);
+            case FREEZE_NEXT_MOVE   -> player.addDebuff(Debuff.FREEZE);
         }
     }
 

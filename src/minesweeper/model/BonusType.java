@@ -14,7 +14,7 @@ public enum BonusType {
 
     REVEAL_SAFE_CELLS(
             "Safe Reveal",
-            "Automatically reveals 3 random safe cells for you! 🔍",
+            "Reveals up to three unflagged normal cells. 🔍",
             15),
 
     UNDO_LAST_MOVE(

@@ -12,7 +12,7 @@ import java.awt.event.MouseEvent;
 /**
  * Swing-based graphical interface for the Minesweeper game.
  *
- * Composition: SwingUI owns a GameEngine and a grid of CellButton objects.
+ * SwingUI uses a GameEngine and owns its grid of CellButton objects.
  * It delegates all game logic to the engine and only handles rendering.
  */
 public class SwingUI extends JFrame {
@@ -68,7 +68,6 @@ public class SwingUI extends JFrame {
 
         // Create engine
         engine = new GameEngine(settings, "Player");
-        engine.initialise();
 
         // Remove old content
         getContentPane().removeAll();
@@ -153,6 +152,8 @@ public class SwingUI extends JFrame {
 
         // Mine count (left)
         mineCountLabel = new JLabel(formatMineCount());
+        mineCountLabel.setToolTipText("Flag estimate: configured mines minus flags (minimum zero)");
+        mineCountLabel.getAccessibleContext().setAccessibleName("Flag estimate");
         mineCountLabel.setFont(new Font("Monospaced", Font.BOLD, 22));
         mineCountLabel.setForeground(Color.RED);
         mineCountLabel.setOpaque(true);
@@ -323,8 +324,7 @@ public class SwingUI extends JFrame {
     // ── formatting helpers ──────────────────────────────────────────────────
 
     private String formatMineCount() {
-        int count = engine.getRemainingMineCount();
-        return String.format(" %03d ", Math.max(count, 0));
+        return String.format(" %03d ", engine.getUnflaggedMineEstimate());
     }
 
     private String formatLives() {

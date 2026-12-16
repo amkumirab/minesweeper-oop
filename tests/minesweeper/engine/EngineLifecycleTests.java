@@ -1,6 +1,10 @@
 package minesweeper.engine;
 
+import minesweeper.model.Debuff;
+
 import java.util.List;
+import java.util.Random;
+import java.util.concurrent.atomic.AtomicLong;
 import minesweeper.exceptions.GameOverException;
 import minesweeper.model.cell.*;
 
@@ -11,7 +15,9 @@ public final class EngineLifecycleTests {
     public static void main(String[] args) throws Exception {
         List<Case> cases = List.of(new Case("Reset an active session", EngineLifecycleTests::active),
                 new Case("Reset after loss", EngineLifecycleTests::lost),
-                new Case("Reset after victory", EngineLifecycleTests::won));
+                new Case("Reset after victory", EngineLifecycleTests::won),
+                new Case("A new engine is ready before its first reveal", EngineLifecycleTests::ready),
+                new Case("A first-click victory stops the timer", EngineLifecycleTests::firstClickWin));
         int failures = 0;
         for (Case test : cases) {
             try { test.body().run(); System.out.println("PASS: " + test.name()); }
@@ -32,6 +38,39 @@ public final class EngineLifecycleTests {
         return engine;
     }
 
+    private static void ready() throws Exception {
+        GameEngine engine = new GameEngine(GameSettings.beginner(), "Player");
+        require(engine.getState() == GameState.NOT_STARTED && !engine.isTimerRunning(), "New session must be idle");
+        require(engine.getFormattedElapsed().equals("00:00"), "New timer must report zero elapsed time");
+        require(!engine.getCell(0, 0).isRevealed(), "New board must be readable and hidden");
+        engine.toggleFlag(0, 0);
+        require(engine.getCell(0, 0).isFlagged(), "Flagging a placeholder must work");
+        engine.revealCell(0, 0);
+        require(!engine.isTimerRunning(), "Flagged click must not start the timer");
+        engine.toggleFlag(0, 0);
+        engine.toggleFlag(0, 1); // Guaranteed safe: keep this game active after the corner reveal.
+        engine.revealCell(0, 0);
+        require(engine.isTimerRunning(), "First accepted reveal must start the timer");
+        require(engine.getState() == GameState.IN_PROGRESS && engine.getCell(0, 1).isFlagged()
+                && !engine.getCell(0, 1).isRevealed(), "The safe neighbour must remain closed");
+    }
+
+    private static void firstClickWin() throws Exception {
+        AtomicLong now = new AtomicLong();
+        GameEngine engine = new GameEngine(GameSettings.beginner(), "Player", new Random(12486),
+                () -> now.getAndAdd(1_000_000_000L));
+        try { engine.revealCell(0, 0); throw new AssertionError("Expected victory on the first click"); }
+        catch (GameOverException win) { require(win.isWon(), "Expected a victory event"); }
+        require(engine.getState() == GameState.WON && engine.getBoard().getRevealedSafeCells() == 71,
+                "A single reveal must open every safe tile in this layout");
+        require(!engine.isTimerRunning() && engine.getFormattedElapsed().equals("00:01"),
+                "The timer must start, then stop and retain the elapsed time");
+        require(engine.getScore() == 171, "All safe points and the victory bonus must be awarded once");
+        try { engine.revealCell(0, 0); throw new AssertionError("Expected terminal victory"); }
+        catch (GameOverException win) { require(win.isWon(), "Repeat action must still report victory"); }
+        require(engine.getScore() == 171 && !engine.isTimerRunning(), "Repeat action must not restart or rescore");
+    }
+
     private static void flagOthers(GameEngine engine) throws Exception {
         for (Cell cell : engine.getBoard().getAllCells()) {
             if (cell.getRow() != 0 || cell.getCol() != 0) engine.toggleFlag(cell.getRow(), cell.getCol());
@@ -41,7 +80,7 @@ public final class EngineLifecycleTests {
     private static void active() throws Exception {
         GameEngine engine = started(new GameSettings.Builder().livesEnabled(true).maxLives(3).build());
         hitMine(engine);
-        engine.getPlayer().addDebuff("FREEZE");
+        engine.getPlayer().addDebuff(Debuff.FREEZE);
         engine.getPlayer().setUndoAvailable(true);
         require(engine.getLives() == 2 && engine.isUndoAvailable() && engine.isTimerRunning(), "Expected an altered active session");
         verifyReset(engine, 3);

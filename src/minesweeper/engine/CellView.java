@@ -18,9 +18,9 @@ public final class CellView {
         col = cell.getCol();
         revealed = cell.isRevealed();
         flagged = cell.isFlagged();
-        type = cell.getType();
-        revealedSymbol = cell.getRevealedSymbol();
-        adjacentDanger = cell instanceof NormalCell normal ? normal.getAdjacentDanger() : 0;
+        type = revealed ? cell.getType() : "HIDDEN";
+        revealedSymbol = revealed ? cell.getRevealedSymbol() : "";
+        adjacentDanger = revealed && cell instanceof NormalCell normal ? normal.getAdjacentDanger() : 0;
     }
 
     public int getRow() { return row; }

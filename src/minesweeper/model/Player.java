@@ -21,7 +21,7 @@ public class Player {
     private       int          lives;
     private       int          score;
     private       boolean      undoAvailable;
-    private final List<String> debuffs;
+    private final List<Debuff> debuffs;
     private final Deque<int[]> moveHistory;   // stack: most-recent move on top
 
     // ── constructor ──────────────────────────────────────────────────────────
@@ -41,7 +41,10 @@ public class Player {
         if (lives > 0) lives--;
     }
 
-    public void gainLife() { lives++; }
+    /** The integer limit is a representation bound, not a cap at the starting lives. */
+    public void gainLife() {
+        if (lives < Integer.MAX_VALUE) lives++;
+    }
 
     public boolean isAlive() { return lives > 0; }
 
@@ -65,10 +68,11 @@ public class Player {
 
     // ── debuffs ──────────────────────────────────────────────────────────────
 
-    public void addDebuff(String tag)    { debuffs.add(tag); }
-    public boolean hasDebuff(String tag) { return debuffs.contains(tag); }
-    public void removeDebuff(String tag) { debuffs.remove(tag); }
-    public List<String> getDebuffs()     { return Collections.unmodifiableList(debuffs); }
+    public void addDebuff(Debuff effect) { debuffs.add(java.util.Objects.requireNonNull(effect, "effect")); }
+    public boolean hasDebuff(Debuff effect) { return debuffs.contains(effect); }
+    /** Removes one occurrence, returning false when the effect was not pending. */
+    public boolean consumeDebuff(Debuff effect) { return debuffs.remove(effect); }
+    public List<Debuff> getDebuffs() { return Collections.unmodifiableList(debuffs); }
 
     // ── move history ─────────────────────────────────────────────────────────
 

@@ -1,6 +1,7 @@
 package minesweeper.model.cell;
 
 import minesweeper.model.Board;
+import minesweeper.model.Board.CellAccess;
 import minesweeper.model.Board.CellRevealOutcome;
 import minesweeper.model.Player;
 
@@ -37,11 +38,25 @@ public class NormalCell extends Cell {
     public int getAdjacentMines()  { return adjacentMines; }
     public int getAdjacentTraps()  { return adjacentTraps; }
 
-    public void setAdjacentMines(int count) { this.adjacentMines = count; }
-    public void setAdjacentTraps(int count) { this.adjacentTraps = count; }
+    /** Supplies a clue for a detached cell. The board calculates installed clues. */
+    public final void setAdjacentMines(int count) {
+        requireUnplaced();
+        updateClue(count, adjacentTraps, adjacentOtherDanger);
+    }
 
-    /** Keeps custom dangerous cells separate from the mine and trap counts. */
-    public void setAdjacentOtherDanger(int count) { this.adjacentOtherDanger = count; }
+    public final void updateClueOnBoard(int mines, int traps, int otherDanger, CellAccess access) {
+        requireOwner(access);
+        updateClue(mines, traps, otherDanger);
+    }
+
+    private void updateClue(int mines, int traps, int otherDanger) {
+        if (mines < 0 || traps < 0 || otherDanger < 0 || (long) mines + traps + otherDanger > 8) {
+            throw new IllegalArgumentException("A cell can have zero to eight dangerous neighbours.");
+        }
+        adjacentMines = mines;
+        adjacentTraps = traps;
+        adjacentOtherDanger = otherDanger;
+    }
 
     /**
      * Total neighbouring danger: mines, traps, and any other Explodable cells.

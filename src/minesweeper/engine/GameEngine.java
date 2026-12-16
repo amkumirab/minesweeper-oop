@@ -4,46 +4,52 @@ import minesweeper.exceptions.GameOverException;
 import minesweeper.exceptions.InvalidCoordinateException;
 import minesweeper.model.Board;
 import minesweeper.model.BonusType;
+import minesweeper.model.Debuff;
 import minesweeper.model.Player;
 import minesweeper.model.cell.*;
 
 import java.util.*;
+import java.util.function.LongSupplier;
 
 /**
  * Central orchestrator of the game.
  *
- * Responsibilities (single responsibility per sub-method):
+ * Session responsibilities:
  *  - Board initialisation (lazy: generated on first click for a safe start)
  *  - Processing player actions: reveal, flag, undo
  *  - Evaluating win / loss conditions
  *  - Delegating time management to GameTimer
  *
- * Composition: GameEngine owns Board, Player, GameSettings, and GameTimer.
- * It does NOT extend any of them — it coordinates them.
+ * The engine owns the board, player, and timer, and shares immutable settings.
  *
  * Cell subclasses apply reveal effects polymorphically; the engine handles
  * game-ending events and presents the board's typed outcomes to the UI.
  */
 public class GameEngine {
 
-    // ── dependencies (composition) ───────────────────────────────────────────
+    // ── owned session state and shared configuration ─────────────────────────
     private       Board<Cell>    board;
     private       Player         player;
     private final GameSettings   settings;
+    private final String playerName;
     private       GameState      state;
     private       GameTimer      timer;
 
     private final Random random;
+    private final LongSupplier nanoTime;
 
     // ── constructor ──────────────────────────────────────────────────────────
 
     public GameEngine(GameSettings settings, String playerName) {
-        this.settings = settings;
-        this.player   = new Player(
-                playerName,
-                settings.isLivesEnabled() ? settings.getMaxLives() : 1);
-        this.state    = GameState.NOT_STARTED;
-        this.random   = new Random();
+        this(settings, playerName, new Random(), System::nanoTime);
+    }
+
+    GameEngine(GameSettings settings, String playerName, Random random, LongSupplier nanoTime) {
+        this.settings = Objects.requireNonNull(settings, "settings");
+        this.playerName = playerName;
+        this.random = Objects.requireNonNull(random, "random");
+        this.nanoTime = Objects.requireNonNull(nanoTime, "clock");
+        startSession();
     }
 
     // ── initialisation ───────────────────────────────────────────────────────
@@ -54,14 +60,18 @@ public class GameEngine {
      * Repeated calls start a fresh session, preserving only the name and settings.
      */
     public void initialise() {
+        startSession();
+    }
+
+    private void startSession() {
         if (timer != null) timer.stop();
-        player = new Player(player.getName(), settings.isLivesEnabled() ? settings.getMaxLives() : 1);
+        player = new Player(playerName, settings.isLivesEnabled() ? settings.getMaxLives() : 1);
         int rows = settings.getRows();
         int cols = settings.getCols();
         board = new Board<>(rows, cols);
 
         // Pre-fill every cell with a hidden NormalCell placeholder so the board
-        // can be displayed before the first reveal (cells are replaced on first click).
+        // can be displayed before the first reveal (specials replace selected cells).
         for (int r = 0; r < rows; r++) {
             for (int c = 0; c < cols; c++) {
                 placeCell(r, c, new NormalCell(r, c));
@@ -70,7 +80,7 @@ public class GameEngine {
 
         timer = new GameTimer(settings.isTimeLimitEnabled()
                 ? settings.getTimeLimitSeconds()
-                : 0);
+                : 0, nanoTime);
         state = GameState.NOT_STARTED;
     }
 
@@ -99,9 +109,7 @@ public class GameEngine {
                     "That cell is already revealed.");
         }
         if (requestedCell.isFlagged()) {
-            return new RevealResult(RevealResult.Outcome.FLAGGED, row, col,
-                    "Cell is flagged. Unflag it first (use 'flag "
-                            + (row + 1) + " " + (col + 1) + "').");
+            return flaggedReveal(row, col);
         }
 
         // ── first move: generate the board ──────────────────────────────────
@@ -112,8 +120,7 @@ public class GameEngine {
         }
 
         // ── FREEZE debuff: skip this reveal, auto-reveal a safe cell instead ─
-        if (player.hasDebuff("FREEZE")) {
-            player.removeDebuff("FREEZE");
+        if (player.consumeDebuff(Debuff.FREEZE)) {
             int revealed = board.revealRandomSafeCells(1, player);
             checkWin();
             return new RevealResult(RevealResult.Outcome.FROZEN, row, col,
@@ -129,9 +136,7 @@ public class GameEngine {
                     new RevealResult(RevealResult.Outcome.ALREADY_REVEALED, row, col,
                             "That cell is already revealed.");
 
-            case FLAGGED ->
-                    new RevealResult(RevealResult.Outcome.FLAGGED, row, col,
-                            "Cell is flagged. Unflag it first (use 'flag " + (row + 1) + " " + (col + 1) + "').");
+            case FLAGGED -> flaggedReveal(row, col);
 
             case MINE -> {
                 player.recordMove(row, col);
@@ -159,17 +164,22 @@ public class GameEngine {
         };
     }
 
+    private static RevealResult flaggedReveal(int row, int col) {
+        return new RevealResult(RevealResult.Outcome.FLAGGED, row, col, "Cell is flagged. Unflag it first.");
+    }
+
     /**
      * Toggles a flag on/off at (row, col).
      *
+     * @return whether the flag changed
      * @throws InvalidCoordinateException if out of bounds
      * @throws GameOverException if the time limit has expired
      */
-    public void toggleFlag(int row, int col)
+    public boolean toggleFlag(int row, int col)
             throws InvalidCoordinateException, GameOverException {
-        if (state != GameState.IN_PROGRESS && state != GameState.NOT_STARTED) return;
+        if (state != GameState.IN_PROGRESS && state != GameState.NOT_STARTED) return false;
         checkTimeLimit();
-        board.toggleFlag(row, col);
+        return board.toggleFlag(row, col);
     }
 
     /**
@@ -219,9 +229,8 @@ public class GameEngine {
             throws InvalidCoordinateException, GameOverException {
 
         // REVEAL_MINE debuff: expose one random hidden mine on the board
-        if (player.hasDebuff("REVEAL_MINE")) {
-            player.removeDebuff("REVEAL_MINE");
-            exposeRandomMine();
+        if (player.consumeDebuff(Debuff.REVEAL_MINE)) {
+            board.exposeRandomMine(random);
         }
 
         if (!player.isAlive()) {
@@ -233,20 +242,8 @@ public class GameEngine {
 
         return new RevealResult(RevealResult.Outcome.TRAP, row, col,
                 "🪤 Trap! " + effectDesc
-                + (player.hasDebuff("FREEZE") ? " (next move frozen)" : "")
+                + (player.hasDebuff(Debuff.FREEZE) ? " (next move frozen)" : "")
                 + " | Lives: " + player.getLives());
-    }
-
-    private void exposeRandomMine() {
-        List<Cell> hidden = new ArrayList<>();
-        for (Cell c : board.getAllCells()) {
-            if (c instanceof MineCell && !c.isRevealed() && !c.isFlagged()) {
-                hidden.add(c);
-            }
-        }
-        if (!hidden.isEmpty()) {
-            hidden.get(random.nextInt(hidden.size())).forceReveal();
-        }
     }
 
     private void checkWin() throws GameOverException {
@@ -293,56 +290,22 @@ public class GameEngine {
         }
         Collections.shuffle(available, random);
 
-        int idx         = 0;
-        int safeCells   = 0;
-        Set<Integer> specialPositions = new HashSet<>();
-
-        int mines   = settings.getMineCount();
-        int traps   = settings.isTrapsEnabled()   ? settings.getTrapCount()   : 0;
-        int bonuses = settings.isBonusesEnabled()  ? settings.getBonusCount()  : 0;
-
+        int mineEnd = settings.getMineCount();
+        int trapEnd = mineEnd + (settings.isTrapsEnabled() ? settings.getTrapCount() : 0);
+        int bonusEnd = trapEnd + (settings.isBonusesEnabled() ? settings.getBonusCount() : 0);
         TrapCell.TrapEffect[] trapEffects = TrapCell.TrapEffect.values();
-        BonusType[]           bonusTypes  = BonusType.values();
+        BonusType[] bonusTypes = BonusType.values();
 
-        // ── place mines ──────────────────────────────────────────────────────
-        for (int i = 0; i < mines && idx < available.size(); i++, idx++) {
-            int pos = available.get(idx);
+        // Other slots already hold normal placeholders, including their pre-game flags.
+        for (int i = 0; i < bonusEnd; i++) {
+            int pos = available.get(i);
             int r = pos / cols, c = pos % cols;
-            placeCell(r, c, new MineCell(r, c));
-            specialPositions.add(pos);
+            Cell special;
+            if (i < mineEnd) special = new MineCell(r, c);
+            else if (i < trapEnd) special = new TrapCell(r, c, trapEffects[random.nextInt(trapEffects.length)]);
+            else special = new BonusCell(r, c, bonusTypes[random.nextInt(bonusTypes.length)]);
+            placeCell(r, c, special);
         }
-
-        // ── place traps ──────────────────────────────────────────────────────
-        for (int i = 0; i < traps && idx < available.size(); i++, idx++) {
-            int pos = available.get(idx);
-            int r = pos / cols, c = pos % cols;
-            TrapCell.TrapEffect effect = trapEffects[random.nextInt(trapEffects.length)];
-            placeCell(r, c, new TrapCell(r, c, effect));
-            specialPositions.add(pos);
-        }
-
-        // ── place bonuses ─────────────────────────────────────────────────────
-        for (int i = 0; i < bonuses && idx < available.size(); i++, idx++) {
-            int pos = available.get(idx);
-            int r = pos / cols, c = pos % cols;
-            BonusType bt = bonusTypes[random.nextInt(bonusTypes.length)];
-            placeCell(r, c, new BonusCell(r, c, bt));
-            specialPositions.add(pos);
-            safeCells++;   // bonuses count as safe (win condition)
-        }
-
-        // ── fill remaining with NormalCells ──────────────────────────────────
-        for (int r = 0; r < rows; r++) {
-            for (int c = 0; c < cols; c++) {
-                int pos = r * cols + c;
-                if (!specialPositions.contains(pos)) {
-                    placeCell(r, c, new NormalCell(r, c));
-                    safeCells++;
-                }
-            }
-        }
-
-        board.setTotalSafeCells(safeCells);
         board.calculateAdjacentCounts();
     }
 
@@ -365,7 +328,7 @@ public class GameEngine {
     Player getPlayer() { return player; }
     GameTimer getTimer() { return timer; }
 
-    /** Returns a detached, immutable snapshot of one cell. Initialise first. */
+    /** Returns a detached, immutable snapshot of one cell. */
     public CellView getCell(int row, int col) throws InvalidCoordinateException {
         return new CellView(board.getCell(row, col));
     }
@@ -383,8 +346,8 @@ public class GameEngine {
     public GameSettings getSettings() { return settings; }
     public GameState    getState()    { return state;    }
 
-    /** Mines still unaccounted for (total mines minus flagged cells). */
-    public int getRemainingMineCount() {
-        return settings.getMineCount() - board.getFlaggedCount();
+    /** A nonnegative flag-based estimate, not a count of real or unrevealed mines. */
+    public int getUnflaggedMineEstimate() {
+        return Math.max(0, settings.getMineCount() - board.getFlaggedCount());
     }
 }

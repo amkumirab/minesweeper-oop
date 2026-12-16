@@ -5,12 +5,45 @@ import minesweeper.exceptions.InvalidGameSettingsException;
 /**
  * Immutable value object holding all configuration for a game session.
  *
- * Builder pattern (a form of composition) separates construction from representation
+ * The Builder pattern separates construction from representation
  * and makes invalid states impossible to construct (exception at build-time).
  *
  * Encapsulation: all fields are private and final; set only through the Builder.
  */
 public final class GameSettings {
+    public static final int MIN_SIZE = 5;
+    public static final int MAX_SIZE = 30;
+    public static final int FIRST_CLICK_RESERVE = 9;
+    public static final int MIN_TIME_LIMIT = 30;
+    public static final int MAX_SPECIAL_CELLS = MAX_SIZE * MAX_SIZE - FIRST_CLICK_RESERVE;
+    public static final int SETUP_MAX_LIVES = 10;
+    public static final int SETUP_MAX_SECONDS = 600;
+
+    public enum Preset {
+        BEGINNER("Beginner", 9, 9, 10),
+        INTERMEDIATE("Intermediate", 16, 16, 40),
+        EXPERT("Expert", 16, 30, 99);
+
+        private final String label;
+        private final int rows, cols, mines;
+
+        Preset(String label, int rows, int cols, int mines) {
+            this.label = label;
+            this.rows = rows;
+            this.cols = cols;
+            this.mines = mines;
+        }
+
+        public String label() { return label; }
+        public int rows() { return rows; }
+        public int cols() { return cols; }
+        public int mines() { return mines; }
+
+        public Builder builder() {
+            return new Builder().rows(rows).cols(cols).mineCount(mines);
+        }
+    }
+
 
     // ── fields ───────────────────────────────────────────────────────────────
 
@@ -96,16 +129,15 @@ public final class GameSettings {
         }
 
         private void validate() throws InvalidGameSettingsException {
-            if (rows < 5 || rows > 30)
+            if (rows < MIN_SIZE || rows > MAX_SIZE)
                 throw new InvalidGameSettingsException(
                         "Board rows must be between 5 and 30, got: " + rows);
-            if (cols < 5 || cols > 30)
+            if (cols < MIN_SIZE || cols > MAX_SIZE)
                 throw new InvalidGameSettingsException(
                         "Board cols must be between 5 and 30, got: " + cols);
 
             int totalCells = rows * cols;
             // Reserve a 3×3 safe zone around the first click → at most 9 cells safe
-            int reservedSafe = 9;
             if (mineCount < 1)
                 throw new InvalidGameSettingsException("There must be at least 1 mine.");
             if (trapsEnabled && trapCount < 1)
@@ -118,13 +150,13 @@ public final class GameSettings {
             long special = (long) mineCount
                     + (trapsEnabled   ? trapCount  : 0)
                     + (bonusesEnabled ? bonusCount : 0);
-            if (special > totalCells - reservedSafe)
+            if (special > totalCells - FIRST_CLICK_RESERVE)
                 throw new InvalidGameSettingsException(
                         "Too many special cells (" + special + ") for a "
                         + rows + "×" + cols + " board.");
             if (livesEnabled && maxLives < 1)
                 throw new InvalidGameSettingsException("Max lives must be at least 1.");
-            if (timeLimitEnabled && timeLimitSeconds < 30)
+            if (timeLimitEnabled && timeLimitSeconds < MIN_TIME_LIMIT)
                 throw new InvalidGameSettingsException(
                         "Time limit must be at least 30 seconds.");
         }
@@ -133,14 +165,14 @@ public final class GameSettings {
     // ── quick presets ─────────────────────────────────────────────────────────
 
     public static GameSettings beginner() throws InvalidGameSettingsException {
-        return new Builder().rows(9).cols(9).mineCount(10).build();
+        return Preset.BEGINNER.builder().build();
     }
 
     public static GameSettings intermediate() throws InvalidGameSettingsException {
-        return new Builder().rows(16).cols(16).mineCount(40).build();
+        return Preset.INTERMEDIATE.builder().build();
     }
 
     public static GameSettings expert() throws InvalidGameSettingsException {
-        return new Builder().rows(16).cols(30).mineCount(99).build();
+        return Preset.EXPERT.builder().build();
     }
 }

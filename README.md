@@ -66,7 +66,9 @@ counts and protect flagged and special cells.
 Console input tests cover end-of-input during setup, gameplay, and replay,
 including after invalid input. The session exits with an `Input closed` message
 instead of a stack trace; the scanner remains responsible only for reading input.
-Engine lifecycle tests verify fresh sessions after active play, loss, and victory.
+Engine lifecycle tests verify ready-on-construction state and reset after active play, loss, and victory.
+Additional cases cover flag feedback, typed debuffs, tile ownership and placement,
+settings boundaries, masked snapshots, and seeded gameplay across eight configurations.
 A failing test makes the command exit with a nonzero status.
 Compiled files stay in `out/`.
 
@@ -96,6 +98,7 @@ src/minesweeper/
 │   └── Rewardable.java              ← abstraction: rewarding cells
 ├── model/
 │   ├── BonusType.java               ← enum: EXTRA_LIFE | REVEAL_SAFE_CELLS | UNDO_LAST_MOVE
+│   ├── Debuff.java                  ← enum: pending trap effects
 │   ├── Player.java                  ← lives, score, debuffs, move history
 │   ├── Board.java                   ← generic Board<T extends Cell>
 │   └── cell/
@@ -143,7 +146,7 @@ src/minesweeper/
 
 | Concept | Where | Purpose |
 |---|---|---|
-| **Composition** | `GameEngine` owns `Board`, `Player`, `GameSettings`, `GameTimer` | Engine *uses* these objects; it does not *extend* them. |
+| **Composition** | `GameEngine`, `Board` | Engine owns `Board`, `Player` and `GameTimer`, and retains caller-supplied immutable `GameSettings` as an association. Each installed cell has a single board owner. |
 | **Subtyping / Multityping** | `MineCell extends Cell` and implements `Explodable`; `BonusCell extends Cell` and implements `Rewardable` | A cell can inherit shared cell behavior while also implementing an additional capability. |
 | **Extensibility** | `TrapCell.TrapEffect` enum; `BonusType` enum; `Rewardable` / `Explodable` interfaces | Interfaces provide extension points for new cell capabilities; enum-based effects remain simple and explicit to update. |
 
@@ -152,19 +155,20 @@ src/minesweeper/
 | Requirement | Implementation |
 |---|---|
 | **Custom exceptions** | `GameOverException`, `InvalidCoordinateException`, `CellAlreadyRevealedException`, `InvalidGameSettingsException` — each has a clear, specific meaning. |
-| **Modularity** | `interfaces/`, `model/`, `engine/`, `exceptions/`, `ui/` — each layer has one responsibility and does not reach into another layer's internals. |
-| **Reusability** | `Cell` can be extended into any new type. `Board<T>` can be reused for different games. `GameTimer` is completely independent. |
-| **Template Method** | `Cell.reveal(Player,Board)` is `final` and calls the abstract `onReveal(Player,Board)` hook — subclasses customise effects while sharing revealed/flagged guards. |
+| **Modularity** | `interfaces/`, `model/`, `engine/`, `exceptions/`, `ui/` — the UI uses the engine API; the model and its capability interfaces collaborate directly. |
+| **Reusability** | `Cell` supports compatible new effects. `Board<T>` supports subtypes within this game; generation needs an edit for new generated kinds. `GameTimer` has no board dependency. |
+| **Template Method** | `Cell.revealOnBoard()` is `final` and checks ownership. Its shared algorithm guards and marks the cell before dispatching to `onReveal(Player,Board)`. |
 | **Builder pattern** | `GameSettings.Builder` produces valid, immutable settings or throws `InvalidGameSettingsException` before a bad state can exist. |
 
 ### Read-only Engine API
 
-Call `initialise()` before querying cells or formatted time. Both UIs read the
-same public API:
+A new engine is ready for queries and flags immediately. The first accepted
+reveal still generates the layout and starts the timer. Both UIs use the same API:
 
 - `getCell(row, col)` returns a new immutable `CellView`, not a live `Cell`.
   Its private final fields contain only primitive values and strings. A saved
   view stays unchanged; query again after an action to display the current state.
+  A hidden tile has type `HIDDEN`, an empty symbol and a zero clue sentinel.
 - `getPlayerName()`, `getLives()`, `getScore()`, and `isUndoAvailable()` return
   player information without exposing the mutable `Player`.
 - `isTimerRunning()`, `getRemainingSeconds()`, `getFormattedElapsed()`, and
@@ -175,10 +179,10 @@ same public API:
 Callers outside `minesweeper.engine` must use the queries above rather than
 mutating engine-owned objects. Engine regression tests live in that package so
 they can prepare internal scenarios; the public-boundary tests live outside it.
-The model classes remain mutable for use inside the game logic. This boundary
-prevents UI code from revealing a cell without updating the board's counters.
+The model remains mutable behind this boundary. Board checks placement and
+controls opening installed cells; its progress is derived from the tiles.
 
-Calling `initialise()` again starts a fresh session: the engine stops its old
+Calling `initialise()` starts a fresh session: the engine stops its old
 timer and replaces its owned player, board, and timer. The player name and
 immutable settings are preserved; score, lives, tokens, debuffs, flags, elapsed
 time, and move history return to their initial values.
@@ -192,14 +196,14 @@ time, and move history return to their initial values.
 - Beginner / Intermediate / Expert presets
 - Flood-fill auto-reveal for empty cells
 - Flag system to mark suspected mines
-- Safe first click — mines generated *after* the first reveal
+- Safe first click — the layout is generated on the first accepted reveal, before opening the cell
 
 ### Extended Features
 | Feature | Description |
 |---|---|
 | 🪤 **Trap cells** | Three effects: _Lose a Life_, _Expose a random mine_, _Freeze your next move_ |
 | 🎁 **Bonus cells** | Three rewards: _Extra Life_, _Reveal 3 safe cells_, _Undo token_ |
-| ❤ **Lives system** | Multiple lives; game ends only when all are spent. Both interfaces show the current count when Lives or Bonuses is enabled, including lives earned from bonuses. |
+| ❤ **Lives system** | Multiple lives protect against mine and trap damage. Running out of lives causes a loss; a time limit can also end the game. Both interfaces show the current count when Lives or Bonuses is enabled, including lives earned from bonuses. |
 | ⏱ **Time limit** | Countdown timer; losing when it hits zero |
 | ↩ **Undo token** | Granted by a bonus; reveals one unflagged normal cell on demand; kept if none is available |
 | 🏆 **Victory dialog** | Shows the final score once per game; dismissing it keeps the completed board visible |
@@ -219,7 +223,11 @@ help                 — show commands
 quit                 — exit
 ```
 
-Coordinates are **1-indexed** (top-left = row 1, col 1).
+Coordinates are **1-indexed** (top-left = row 1, col 1). Flagging an open cell changes nothing. Both interfaces show a **flag estimate**: configured mines minus flags, floored at zero. It does not verify flags or decide victory. Hover over the Swing counter for its meaning.
+
+Both setup screens use the same board bounds and presets. The Builder checks
+that enabled specials fit outside a possible nine-cell first-click zone.
+Invalid combinations are reported rather than silently starting a different game.
 
 ---
 
@@ -232,21 +240,28 @@ Coordinates are **1-indexed** (top-left = row 1, col 1).
 
 ## Design Decisions
 
-1. **`Cell.reveal(Player,Board)` is `final`** — guarding repeated and flagged gameplay reveals before calling the subclass's `onReveal(Player,Board)` implementation. The no-argument overload only marks a cell revealed and retains the duplicate-reveal exception.
+1. **Installed cells open through their owner.** The board uses a private ownership key. Detached effect-free operations clear a flag, but cannot open an installed cell. Placement rejects nulls, coordinate mismatches, shared tiles, spent effects and already-open safe tiles. The trusted raw model can still flag live cells and requires callers to recalculate clues after manual layout edits.
 2. **`GameSettings` is immutable** — built via a `Builder` that validates all invariants before the object exists. Impossible to create an invalid settings object.
-3. **Cell effects use dynamic dispatch** — `Board` calls `cell.reveal(player, board)` without selecting an effect by concrete class. It tracks safe reveals and performs flood-fill, then the engine uses the typed `Board.CellRevealOutcome` to check game state and build a message. NORMAL and BONUS outcomes count toward victory; MINE and TRAP do not. New subclasses implement `onReveal(Player,Board)` and can override `getRevealDescription()` without changing the board's effect dispatch.
-4. **Board generation is deferred** to the first click — guaranteeing a safe 3×3 zone around it, matching real Minesweeper behaviour.
-5. **`GameOverException` is a checked exception** — callers (the UI) are *forced* by the compiler to handle game-ending events, preventing them from being silently ignored.
-6. **Freeze applies to valid reveals** — out-of-bounds, flagged, and already-revealed targets leave the pending Freeze effect untouched. A valid attempt consumes Freeze and skips its target; the message reports whether an unflagged normal cell was actually revealed instead. If none is available, the target stays hidden and can be tried again.
+3. **Cell effects use dynamic dispatch.** Board calls the installed cell's final board entry point; the shared algorithm checks state and required inputs, opens the tile, and dispatches to `onReveal`. This is the supported gameplay hook; the public explosion and reward capabilities are for detached cells. Board derives victory from the actual open safe tiles (`Explodable` marks hazards), not from a caller-supplied total or a reveal counter.
+4. **Board generation is deferred** to the first click — guaranteeing that the clicked cell and its in-bounds neighbours are ordinary tiles. If the first reveal opens every safe tile, it wins and stops the timer.
+5. **`GameOverException` is a checked exception** — callers must catch or declare it. The supplied UIs catch it to present both wins and losses.
+6. **Freeze applies to valid reveals** — out-of-bounds, flagged, and already-revealed targets leave the pending Freeze effect untouched. A valid attempt consumes one typed Freeze effect and skips the direct reveal; the message reports whether an unflagged normal cell was actually revealed instead. If none is available, the target stays hidden and can be tried again.
 7. **Move history stays encapsulated** — `Player.peekLastMove()` returns a defensive copy, so changing the returned coordinates cannot change the player's stored move. The history keeps the newest twenty moves; `Deque.removeLast()` removes the oldest directly without rebuilding the collection or using an extra loop.
-8. **The engine owns time-limit enforcement** — `GameEngine.checkTimeLimit()` ends an expired active game without performing a move. Reveal, flag, and undo actions check it before changing gameplay state. Swing polls it on timer ticks; the console checks it after reading each input line, including help and blank input. The console waits for input rather than running a background thread. Unstarted and finished games are unchanged by polling.
+8. **The engine owns time-limit enforcement** — `GameEngine.checkTimeLimit()` ends an expired active game without performing a move. Reveal, flag, and undo actions check it before changing gameplay state. The timer uses monotonic elapsed time. Swing polls it on timer ticks; the console checks it after reading each input line, including help and blank input. The console waits for input rather than running a background thread. Unstarted and finished games are unchanged by polling.
 9. **`Explodable` identifies dangerous cells** — the board includes custom implementations in neighbour danger totals and reveals them on loss without calling `explode()`. Mine and trap counts retain their existing meanings; other dangerous cells contribute separately to the total. UI-specific styling uses the type names carried by `CellView`.
-10. **Force reveal clears the cell's flag** — `Cell.forceReveal()` shows the cell without applying gameplay effects. Clearing the flag in the model keeps text and Swing rendering consistent, including dangerous cells exposed on loss.
+10. **Effect-free exposure clears the flag** — Board can expose hazards on loss without applying gameplay effects; the standalone `Cell.forceReveal()` is only for detached cells. Clearing the flag in the model keeps text and Swing rendering consistent, including dangerous cells exposed on loss.
 11. **The engine owns mutable game state** — public queries return scalar values or detached `CellView` objects. Neither UI receives the live board, player, timer, or cells. The view stores the cell's polymorphic symbol; each UI keeps its own styling, with the symbol as the fallback for custom cell types.
-12. **Undo consumes a token only after a successful reveal** — `Board.revealRandomSafeCells(count, player)` returns the number actually revealed, up to the requested count. Flagged, revealed, and special cells are excluded; a nonpositive count returns zero. `GameEngine.useUndo()` returns false without consuming the token when no eligible cell is available. On success, it consumes the token before checking for a win. Both UIs distinguish a blocked reveal from a missing token. The board reports the operation's result; the engine owns the token policy. Existing source callers may ignore the new return value, but compiled callers must be rebuilt.
+12. **Undo consumes a token only after a successful reveal** — `Board.revealRandomSafeCells(count, player)` returns the number actually revealed, up to the requested count. Flagged, revealed, and special cells are excluded; a nonpositive count returns zero. `GameEngine.useUndo()` returns false without consuming the token when no eligible cell is available. On success, it consumes the token before checking for a win. Both UIs distinguish a blocked reveal from a missing token. The board reports the operation's result; the engine owns the token policy.
 13. **Victory feedback belongs to the UI** — `GameEngine` keeps the existing win condition and game-ending event. Swing refreshes the completed board and stops its timer before showing a modal `JOptionPane` with the final score. A private per-game flag is set before opening the dialog, because modal dialogs process nested events; this prevents duplicate congratulations. Starting a new game resets that flag. Dismissing the dialog does not restart the game.
 
 `toggleFlag(int, int)` can throw `GameOverException` when time expires, in addition
 to `InvalidCoordinateException` for invalid coordinates. Both interfaces handle
-that game-ending event. In an expired game, timeout takes precedence over
+that game-ending event. Its boolean return reports whether a flag changed. In an expired game, timeout takes precedence over
 coordinate validation, so invalid input cannot postpone the loss.
+
+## Study notes
+
+- [OOP audit and class diagram](docs/OOP_AUDIT.md)
+- [Oral exam questions and exercises](docs/OOP_ORAL_EXAM.md)
+- [Before-and-after implementation report](docs/OOP_IMPROVEMENTS.md)
+- [Final stabilization and code-freeze report](docs/OOP_CODE_FREEZE.md)

@@ -1,5 +1,7 @@
 package minesweeper.model.cell;
 
+import java.util.Objects;
+
 import minesweeper.interfaces.Rewardable;
 import minesweeper.model.Board;
 import minesweeper.model.Board.CellRevealOutcome;
@@ -11,8 +13,8 @@ import minesweeper.model.Player;
  *
  * Inheritance  : extends Cell.
  * Subtyping    : implements Rewardable (multityping).
- * Polymorphism : onReveal() delegates to applyReward() and returns the bonus outcome.
- * Composition  : holds a BonusType value that determines what reward to grant.
+ * Polymorphism : the onReveal() override grants the reward and returns the bonus outcome.
+ * Configuration: a shared BonusType enum value determines which reward to grant.
  */
 public class BonusCell extends Cell implements Rewardable {
 
@@ -23,7 +25,7 @@ public class BonusCell extends Cell implements Rewardable {
 
     public BonusCell(int row, int col, BonusType bonusType) {
         super(row, col);
-        this.bonusType = bonusType;
+        this.bonusType = Objects.requireNonNull(bonusType, "bonusType");
         this.collected = false;
     }
 
@@ -35,8 +37,13 @@ public class BonusCell extends Cell implements Rewardable {
     // ── Cell hook ────────────────────────────────────────────────────────────
 
     @Override
+    protected final void validateRevealBoard(Board<? extends Cell> board) {
+        if (bonusType == BonusType.REVEAL_SAFE_CELLS) Objects.requireNonNull(board, "board");
+    }
+
+    @Override
     protected CellRevealOutcome onReveal(Player player, Board<? extends Cell> board) {
-        applyReward(player, board);
+        collect(player, board);
         return CellRevealOutcome.BONUS;
     }
 
@@ -46,10 +53,18 @@ public class BonusCell extends Cell implements Rewardable {
     // ── Rewardable ───────────────────────────────────────────────────────────
 
     /**
-     * Applies the bonus once only.  Idempotent — calling twice is safe.
+     * Applies a detached bonus once without opening it. The spent cell cannot be installed.
+     * A player is required; only a safe-reveal bonus also requires a board.
      */
     @Override
     public void applyReward(Player player, Board<? extends Cell> board) {
+        requireUnplaced();
+        collect(player, board);
+    }
+
+    private void collect(Player player, Board<? extends Cell> board) {
+        Objects.requireNonNull(player, "player");
+        validateRevealBoard(board);
         if (collected) return;
         collected = true;
 

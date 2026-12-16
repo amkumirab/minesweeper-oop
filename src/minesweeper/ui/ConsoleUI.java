@@ -1,6 +1,9 @@
 package minesweeper.ui;
 
 import minesweeper.engine.*;
+import minesweeper.engine.GameSettings.Preset;
+
+import static minesweeper.engine.GameSettings.*;
 import minesweeper.exceptions.*;
 
 import java.util.Scanner;
@@ -63,7 +66,6 @@ public class ConsoleUI {
                 GameSettings settings = promptSettings();
 
                 engine = new GameEngine(settings, playerName);
-                engine.initialise();
 
                 playAgain = runGameLoop();
             } while (playAgain);
@@ -89,69 +91,68 @@ public class ConsoleUI {
     }
 
     private GameSettings promptSettings() {
+        while (true) {
+            try {
+                return readSettings().build();
+            } catch (InvalidGameSettingsException e) {
+                System.out.println(YELLOW + "⚠ " + e.getMessage() + " — choose settings again." + RESET);
+            }
+        }
+    }
+
+    private GameSettings.Builder readSettings() {
         System.out.println();
         System.out.println(BOLD + "── Difficulty ──────────────────────────────" + RESET);
-        System.out.println("  1. Beginner       (9×9,  10 mines)");
-        System.out.println("  2. Intermediate  (16×16, 40 mines)");
-        System.out.println("  3. Expert        (16×30, 99 mines)");
-        System.out.println("  4. Custom");
-
-        int diff = readInt("Choice [1-4]: ", 1, 4);
-
-        GameSettings.Builder builder = new GameSettings.Builder();
-
-        switch (diff) {
-            case 1 -> builder.rows(9).cols(9).mineCount(10);
-            case 2 -> builder.rows(16).cols(16).mineCount(40);
-            case 3 -> builder.rows(16).cols(30).mineCount(99);
-            case 4 -> configureCustom(builder);
+        Preset[] presets = Preset.values();
+        for (int i = 0; i < presets.length; i++) {
+            Preset preset = presets[i];
+            System.out.printf("  %d. %-14s (%d×%d, %d mines)%n",
+                    i + 1, preset.label(), preset.rows(), preset.cols(), preset.mines());
         }
+        int custom = presets.length + 1;
+        System.out.println("  " + custom + ". Custom");
+        int choice = readInt("Choice [1-" + custom + "]: ", 1, custom);
+        GameSettings.Builder builder = choice == custom ? configureCustom() : presets[choice - 1].builder();
 
         System.out.println();
         System.out.println(BOLD + "── Extended Features ───────────────────────" + RESET);
 
         // Traps
         if (readYesNo("Enable trap cells? [y/n]: ")) {
-            int tc = readInt("  Number of traps [1-10]: ", 1, 10);
+            int tc = readSetting("Number of traps", 1, MAX_SPECIAL_CELLS);
             builder.trapsEnabled(true).trapCount(tc);
         }
 
         // Bonuses
         if (readYesNo("Enable bonus cells? [y/n]: ")) {
-            int bc = readInt("  Number of bonuses [1-5]: ", 1, 5);
+            int bc = readSetting("Number of bonuses", 1, MAX_SPECIAL_CELLS);
             builder.bonusesEnabled(true).bonusCount(bc);
         }
 
         // Lives
         if (readYesNo("Enable lives system? [y/n]: ")) {
-            int lv = readInt("  Number of lives [1-5]: ", 1, 5);
+            int lv = readSetting("Number of lives", 1, SETUP_MAX_LIVES);
             builder.livesEnabled(true).maxLives(lv);
         }
 
         // Time limit
         if (readYesNo("Enable time limit? [y/n]: ")) {
-            int secs = readInt("  Time limit in seconds [30-600]: ", 30, 600);
+            int secs = readSetting("Time limit in seconds", MIN_TIME_LIMIT, SETUP_MAX_SECONDS);
             builder.timeLimitEnabled(true).timeLimitSeconds(secs);
         }
 
-        try {
-            return builder.build();
-        } catch (InvalidGameSettingsException e) {
-            System.out.println(YELLOW + "⚠ " + e.getMessage() + " — using default settings." + RESET);
-            try {
-                return new GameSettings.Builder().build();
-            } catch (InvalidGameSettingsException ex) {
-                throw new RuntimeException("Cannot build default settings", ex);
-            }
-        }
+        return builder;
     }
 
-    private void configureCustom(GameSettings.Builder builder) {
-        int r = readInt("  Rows [5-30]: ", 5, 30);
-        int c = readInt("  Cols [5-30]: ", 5, 30);
-        int maxMines = Math.max(1, (r * c) / 4);
-        int m = readInt("  Mines [1-" + maxMines + "]: ", 1, maxMines);
-        builder.rows(r).cols(c).mineCount(m);
+    private GameSettings.Builder configureCustom() {
+        int rows = readSetting("Rows", MIN_SIZE, MAX_SIZE);
+        int cols = readSetting("Columns", MIN_SIZE, MAX_SIZE);
+        int mines = readSetting("Mines", 1, rows * cols - FIRST_CLICK_RESERVE);
+        return new GameSettings.Builder().rows(rows).cols(cols).mineCount(mines);
+    }
+
+    private int readSetting(String label, int min, int max) {
+        return readInt("  " + label + " [" + min + "-" + max + "]: ", min, max);
     }
 
     // ── main game loop ────────────────────────────────────────────────────────
@@ -245,8 +246,12 @@ public class ConsoleUI {
 
     private boolean handleFlag(int row, int col) {
         try {
-            engine.toggleFlag(row, col);
-            System.out.println("🚩 Flag toggled at (" + (row + 1) + ", " + (col + 1) + ").");
+            if (engine.toggleFlag(row, col)) {
+                String action = engine.getCell(row, col).isFlagged() ? "Flag placed" : "Flag removed";
+                System.out.println("🚩 " + action + " at (" + (row + 1) + ", " + (col + 1) + ").");
+            } else {
+                System.out.println("Cell is already revealed; flag unchanged.");
+            }
             printBoard();
         } catch (GameOverException e) {
             printGameOver(e);
@@ -351,7 +356,7 @@ public class ConsoleUI {
 
         StringBuilder sb = new StringBuilder();
         sb.append(BOLD).append("── ").append(engine.getPlayerName()).append(RESET);
-        sb.append("  |  💣 ").append(engine.getRemainingMineCount()).append(" mines");
+        sb.append("  |  💣 Flag estimate: ").append(engine.getUnflaggedMineEstimate());
         sb.append("  |  Score: ").append(engine.getScore());
 
         if (settings.isLivesEnabled() || settings.isBonusesEnabled()) {
@@ -380,7 +385,8 @@ public class ConsoleUI {
             case TRAP    -> System.out.println(RED    + "  " + msg + RESET);
             case BONUS   -> System.out.println(GREEN  + "  " + msg + RESET);
             case FROZEN  -> System.out.println(CYAN   + "  " + msg + RESET);
-            case FLAGGED -> System.out.println(YELLOW + "  " + msg + RESET);
+            case FLAGGED -> System.out.println(YELLOW + "  " + msg + " (use 'flag "
+                    + (result.getRow() + 1) + " " + (result.getCol() + 1) + "')." + RESET);
             default      -> {}   // normal reveals are silent
         }
     }

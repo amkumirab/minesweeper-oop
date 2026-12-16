@@ -10,3 +10,6 @@ java -cp out/tests minesweeper.engine.TimeLimitTests
 java -cp out/tests minesweeper.EncapsulationTests
 java -cp out/tests minesweeper.ConsoleInputTests
 java -cp out/tests minesweeper.engine.EngineLifecycleTests
+java -cp out/tests minesweeper.BoardInvariantTests
+java -cp out/tests minesweeper.engine.GameSettingsTests
+java -cp out/tests minesweeper.engine.GeneratedBoardTests

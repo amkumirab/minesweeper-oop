@@ -1,13 +1,13 @@
 package minesweeper.interfaces;
 
 /**
- * Abstraction: Defines the contract for any element that can be revealed on the board.
- * Separates the "what" (reveal behaviour) from the "how" (cell-type-specific implementation).
+ * Effect-free opening and observation of a detached revealable object.
+ * Gameplay reveals use the board, not this interface's no-argument operation.
  */
 public interface Revealable {
 
     /**
-     * Reveals this element. Implementation varies by cell type (polymorphism).
+     * Opens this detached element without applying a gameplay effect.
      */
     void reveal();
 

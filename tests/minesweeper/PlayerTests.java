@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.Deque;
 import java.util.List;
 import minesweeper.model.Player;
+import minesweeper.model.Debuff;
 
 /** Dependency-free regression tests for player move history. */
 public final class PlayerTests {
@@ -18,7 +19,8 @@ public final class PlayerTests {
                 new TestCase("Returned coordinates remain unchanged after recording", PlayerTests::stableSnapshot),
                 new TestCase("History keeps all moves up to its limit", () -> boundedHistory(20)),
                 new TestCase("History removes the oldest move at overflow", () -> boundedHistory(21)),
-                new TestCase("Repeated overflow preserves the newest twenty moves", () -> boundedHistory(45)));
+                new TestCase("Repeated overflow preserves the newest twenty moves", () -> boundedHistory(45)),
+                new TestCase("Duplicate debuffs are consumed one at a time", PlayerTests::duplicateDebuffs));
         int failures = 0;
         for (TestCase test : tests) {
             try {
@@ -36,6 +38,20 @@ public final class PlayerTests {
     private static void emptyHistory() {
         Player player = new Player("Player", 3);
         require(player.peekLastMove() == null, "An empty history must return null");
+    }
+
+    private static void duplicateDebuffs() {
+        Player player = new Player("Player", 1);
+        player.addDebuff(Debuff.FREEZE);
+        player.addDebuff(Debuff.REVEAL_MINE);
+        player.addDebuff(Debuff.FREEZE);
+        require(player.consumeDebuff(Debuff.FREEZE), "First Freeze must be consumed");
+        require(player.getDebuffs().equals(List.of(Debuff.REVEAL_MINE, Debuff.FREEZE)),
+                "Consumption must remove only the first matching effect");
+        require(player.consumeDebuff(Debuff.FREEZE) && !player.hasDebuff(Debuff.FREEZE),
+                "Second Freeze must be consumed separately");
+        require(!player.consumeDebuff(Debuff.FREEZE) && player.hasDebuff(Debuff.REVEAL_MINE),
+                "Missing Freeze must not consume a different effect");
     }
 
     private static void newestMove() {

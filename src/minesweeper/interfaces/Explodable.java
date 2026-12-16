@@ -9,9 +9,9 @@ import minesweeper.model.Player;
 public interface Explodable {
 
     /**
-     * Triggers the explosion / trap effect on the given player.
+     * Triggers a detached hazard's effect; installed gameplay uses Cell.onReveal.
      *
-     * @param player the player who stepped on this cell
+     * @param player the non-null player affected
      */
     void explode(Player player);
 

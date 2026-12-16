@@ -1,5 +1,7 @@
 package minesweeper.engine;
 
+import minesweeper.model.Debuff;
+
 import java.util.List;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -85,7 +87,6 @@ public final class RevealTests {
 
     private static void normalReveal() throws Exception {
         Board<Cell> board = board(numbered(0));
-        board.setTotalSafeCells(1);
         Player player = new Player("Player", 1);
         equal(CellRevealOutcome.NORMAL, board.reveal(0, 0, player));
         equal(1, player.getScore());
@@ -112,8 +113,8 @@ public final class RevealTests {
             require(trap.hasTriggered(), "Trap must be triggered");
             switch (effect) {
                 case LOSE_LIFE -> equal(1, player.getLives());
-                case REVEAL_RANDOM_MINE -> require(player.hasDebuff("REVEAL_MINE"), "Missing mine debuff");
-                case FREEZE_NEXT_MOVE -> require(player.hasDebuff("FREEZE"), "Missing freeze debuff");
+                case REVEAL_RANDOM_MINE -> require(player.hasDebuff(Debuff.REVEAL_MINE), "Missing mine debuff");
+                case FREEZE_NEXT_MOVE -> require(player.hasDebuff(Debuff.FREEZE), "Missing freeze debuff");
             }
             equal(0, board.getRevealedSafeCells());
         }
@@ -181,7 +182,7 @@ public final class RevealTests {
         Board<Cell> board = board(mine, hidden);
         equal(2, board.getFlaggedCount());
 
-        mine.forceReveal();
+        board.revealAllDangerCells();
         require(mine.isRevealed() && !mine.isFlagged(), "A force-revealed cell must not keep its flag");
         require(!mine.hasTriggered(), "Force reveal must not trigger the mine");
         equal("*", mine.toString());
@@ -189,7 +190,7 @@ public final class RevealTests {
         equal(0, board.getRevealedSafeCells());
         require(hidden.isFlagged() && !hidden.isRevealed(), "Other cells must remain unchanged");
 
-        mine.forceReveal();
+        board.revealAllDangerCells();
         mine.flag();
         require(mine.isRevealed() && !mine.isFlagged(), "Repeated force reveal and flag attempts must preserve revealed state");
         require(!mine.hasTriggered(), "Repeated force reveal must remain effect-free");
@@ -248,7 +249,6 @@ public final class RevealTests {
     private static void customReward() throws Exception {
         CustomRewardCell cell = new CustomRewardCell(0, 0);
         Board<Cell> board = board(cell);
-        board.setTotalSafeCells(1);
         Player player = new Player("Player", 1);
         equal(CellRevealOutcome.BONUS, board.reveal(0, 0, player));
         equal(2, player.getLives());
@@ -398,34 +398,34 @@ public final class RevealTests {
     private static void flaggedFreeze() throws Exception {
         GameEngine engine = startedEngine();
         Cell cell = hiddenNormal(engine);
-        engine.getPlayer().addDebuff("FREEZE");
+        engine.getPlayer().addDebuff(Debuff.FREEZE);
         equal(RevealResult.Outcome.FLAGGED, engine.revealCell(cell.getRow(), cell.getCol()).getOutcome());
-        require(engine.getPlayer().hasDebuff("FREEZE"), "Flagged click must preserve Freeze");
+        require(engine.getPlayer().hasDebuff(Debuff.FREEZE), "Flagged click must preserve Freeze");
         equal(1, engine.getBoard().getRevealedSafeCells());
     }
 
     private static void repeatedFreeze() throws Exception {
         GameEngine engine = startedEngine();
-        engine.getPlayer().addDebuff("FREEZE");
+        engine.getPlayer().addDebuff(Debuff.FREEZE);
         equal(RevealResult.Outcome.ALREADY_REVEALED, engine.revealCell(0, 0).getOutcome());
-        require(engine.getPlayer().hasDebuff("FREEZE"), "Repeated click must preserve Freeze");
+        require(engine.getPlayer().hasDebuff(Debuff.FREEZE), "Repeated click must preserve Freeze");
         equal(1, engine.getBoard().getRevealedSafeCells());
     }
 
     private static void invalidFreeze() throws Exception {
         GameEngine engine = startedEngine();
-        engine.getPlayer().addDebuff("FREEZE");
+        engine.getPlayer().addDebuff(Debuff.FREEZE);
         expectInvalidCoordinate(engine);
-        require(engine.getPlayer().hasDebuff("FREEZE"), "Invalid click must preserve Freeze");
+        require(engine.getPlayer().hasDebuff(Debuff.FREEZE), "Invalid click must preserve Freeze");
     }
 
     private static void validFreeze() throws Exception {
         GameEngine engine = startedEngine();
         Cell cell = hiddenNormal(engine);
         engine.toggleFlag(cell.getRow(), cell.getCol());
-        engine.getPlayer().addDebuff("FREEZE");
+        engine.getPlayer().addDebuff(Debuff.FREEZE);
         equal(RevealResult.Outcome.FROZEN, engine.revealCell(cell.getRow(), cell.getCol()).getOutcome());
-        require(!engine.getPlayer().hasDebuff("FREEZE"), "Valid reveal must consume Freeze");
+        require(!engine.getPlayer().hasDebuff(Debuff.FREEZE), "Valid reveal must consume Freeze");
         equal(2, engine.getBoard().getRevealedSafeCells());
     }
 
@@ -433,13 +433,13 @@ public final class RevealTests {
         GameEngine engine = startedEngine();
         BonusCell bonus = new BonusCell(0, 1, BonusType.EXTRA_LIFE);
         engine.getBoard().setCell(0, 1, bonus);
-        engine.getPlayer().addDebuff("FREEZE");
+        engine.getPlayer().addDebuff(Debuff.FREEZE);
         int score = engine.getScore();
         RevealResult result = engine.revealCell(0, 1);
         equal(RevealResult.Outcome.FROZEN, result.getOutcome());
         require(result.getMessage().contains("no cell was revealed"), "Freeze must not claim a nonexistent reveal");
         require(!bonus.isRevealed() && !bonus.isCollected(), "The skipped target must stay hidden");
-        require(!engine.getPlayer().hasDebuff("FREEZE"), "Freeze still consumes one valid attempt");
+        require(!engine.getPlayer().hasDebuff(Debuff.FREEZE), "Freeze still consumes one valid attempt");
         equal(score, engine.getScore());
         equal(1, engine.getBoard().getRevealedSafeCells());
         equal(RevealResult.Outcome.BONUS, engine.revealCell(0, 1).getOutcome());

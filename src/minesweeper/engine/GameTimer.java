@@ -1,5 +1,9 @@
 package minesweeper.engine;
 
+import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
+
 /**
  * Tracks elapsed time and enforces an optional countdown limit.
  *
@@ -9,39 +13,42 @@ package minesweeper.engine;
 public class GameTimer {
 
     private final int  limitSeconds;      // 0 means no limit
-    private       long startEpochMs;
-    private       long stoppedAtMs;       // -1 while running
+    private final LongSupplier nanoTime;
+    private       long startedAtNanos;
+    private       long stoppedElapsedNanos;
     private       boolean running;
 
     // ── constructor ──────────────────────────────────────────────────────────
 
     public GameTimer(int limitSeconds) {
+        this(limitSeconds, System::nanoTime);
+    }
+
+    GameTimer(int limitSeconds, LongSupplier nanoTime) {
         this.limitSeconds = limitSeconds;
-        this.running      = false;
-        this.stoppedAtMs  = -1;
+        this.nanoTime = Objects.requireNonNull(nanoTime, "clock");
     }
 
     // ── lifecycle ────────────────────────────────────────────────────────────
 
     public void start() {
-        startEpochMs = System.currentTimeMillis();
-        stoppedAtMs  = -1;
-        running      = true;
+        startedAtNanos = nanoTime.getAsLong();
+        stoppedElapsedNanos = 0;
+        running = true;
     }
 
     public void stop() {
         if (running) {
-            stoppedAtMs = System.currentTimeMillis();
-            running     = false;
+            stoppedElapsedNanos = nanoTime.getAsLong() - startedAtNanos;
+            running = false;
         }
     }
 
     // ── queries ──────────────────────────────────────────────────────────────
 
     public long getElapsedSeconds() {
-        if (!running && stoppedAtMs < 0) return 0;
-        long endMs = running ? System.currentTimeMillis() : stoppedAtMs;
-        return (endMs - startEpochMs) / 1_000L;
+        long elapsed = running ? nanoTime.getAsLong() - startedAtNanos : stoppedElapsedNanos;
+        return TimeUnit.NANOSECONDS.toSeconds(elapsed);
     }
 
     public long getRemainingSeconds() {

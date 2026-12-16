@@ -91,6 +91,10 @@ public final class EncapsulationTests {
         CellView revealed = engine.getCell(0, 1);
         require(flagged.isFlagged() && !flagged.isRevealed(), "Old flag snapshot changed");
         require(!hidden.isFlagged() && !hidden.isRevealed(), "Old hidden snapshot changed");
+        for (CellView masked : List.of(flagged, hidden)) {
+            require(masked.getType().equals("HIDDEN") && masked.getRevealedSymbol().isEmpty()
+                    && masked.getAdjacentDanger() == 0, "A hidden snapshot must not disclose cell contents");
+        }
         require(revealed.isRevealed() && !revealed.isFlagged(), "Fresh view must reflect the reveal");
         require(revealed.getRow() == 0 && revealed.getCol() == 1, "View coordinates must match the cell");
         require(revealed.getType().equals("NORMAL"), "First-click neighbours must stay normal");
@@ -102,9 +106,14 @@ public final class EncapsulationTests {
         GameEngine engine = startedEngine();
         require(engine.getPlayerName().equals("Player") && engine.getLives() == 1, "Player queries disagree");
         require(engine.getScore() == 1 && !engine.isUndoAvailable(), "Initial action queries disagree");
-        int remaining = engine.getRemainingMineCount();
+        require(engine.getUnflaggedMineEstimate() == 0, "Over-flagging must stop at zero");
         engine.toggleFlag(0, 1);
-        require(engine.getRemainingMineCount() == remaining + 1, "Flag count must follow engine actions");
+        require(engine.getUnflaggedMineEstimate() == 0, "Still over the flag estimate");
+        GameEngine fresh = new GameEngine(GameSettings.beginner(), "Player");
+        fresh.toggleFlag(0, 1);
+        int remaining = fresh.getUnflaggedMineEstimate();
+        fresh.toggleFlag(0, 1);
+        require(fresh.getUnflaggedMineEstimate() == remaining + 1, "Flag estimate must follow engine actions");
         engine.revealCell(0, 1);
         require(engine.getScore() == 2, "A valid reveal must award its point");
         engine.revealCell(0, 1);
@@ -123,15 +132,14 @@ public final class EncapsulationTests {
     }
 
     private static void lossSnapshots() throws Exception {
-        GameEngine engine = startedEngine();
-        CellView target = null;
-        for (int row = 0; row < engine.getSettings().getRows() && target == null; row++) {
-            for (int col = 0; col < engine.getSettings().getCols() && target == null; col++) {
-                CellView view = engine.getCell(row, col);
-                if (view.getType().equals("MINE")) target = view;
-            }
-        }
-        require(target != null, "Expected a mine");
+        // A centre click reserves nine tiles. All sixteen outside that zone must be mines.
+        GameEngine engine = new GameEngine(new GameSettings.Builder()
+                .rows(5).cols(5).mineCount(16).build(), "Player");
+        engine.toggleFlag(1, 1); // Keep one safe cell closed so the first reveal cannot win.
+        engine.toggleFlag(0, 0);
+        engine.revealCell(2, 2);
+        CellView target = engine.getCell(0, 0);
+        require(target.getType().equals("HIDDEN"), "Even a flagged mine must be masked");
         engine.toggleFlag(target.getRow(), target.getCol());
         try {
             engine.revealCell(target.getRow(), target.getCol());
@@ -141,7 +149,8 @@ public final class EncapsulationTests {
         }
         require(target.isFlagged() && !target.isRevealed(), "Loss must not mutate a detached snapshot");
         CellView revealed = engine.getCell(target.getRow(), target.getCol());
-        require(revealed.isRevealed() && !revealed.isFlagged(), "Fresh loss view must show the mine");
+        require(revealed.isRevealed() && !revealed.isFlagged() && revealed.getType().equals("MINE"),
+                "Fresh loss view must show the mine");
         require(engine.getLives() == 0 && !engine.isTimerRunning(), "Loss queries must reflect the engine");
         SwingUtilities.invokeAndWait(() -> {
             CellButton button = new CellButton(revealed.getRow(), revealed.getCol());

@@ -1,5 +1,7 @@
 package minesweeper.engine;
 
+import minesweeper.model.Debuff;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -8,10 +10,11 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Random;
+import java.util.concurrent.atomic.AtomicLong;
 import minesweeper.engine.GameEngine;
 import minesweeper.engine.GameSettings;
 import minesweeper.engine.GameState;
-import minesweeper.engine.GameTimer;
 import minesweeper.exceptions.GameOverException;
 import minesweeper.interfaces.Explodable;
 import minesweeper.model.cell.Cell;
@@ -56,71 +59,74 @@ public final class TimeLimitTests {
                 .timeLimitEnabled(true).timeLimitSeconds(30).build();
     }
 
-    private static GameEngine startedEngine(GameSettings settings) throws Exception {
-        GameEngine engine = new GameEngine(settings, "Player");
-        engine.initialise();
+    private static TimedGame startedEngine(GameSettings settings) throws Exception {
+        AtomicLong time = new AtomicLong();
+        GameEngine engine = new GameEngine(settings, "Player", new Random(0), time::get);
         // Keep the first reveal from winning through flood fill.
         for (Cell cell : engine.getBoard().getAllCells()) {
             if (cell.getRow() != 0 || cell.getCol() != 0) cell.flag();
         }
         engine.revealCell(0, 0);
-        return engine;
+        return new TimedGame(engine, time);
     }
 
-    private static void expire(GameEngine engine) throws ReflectiveOperationException {
-        // Advance elapsed time without sleeping or changing the production clock API.
-        Field start = GameTimer.class.getDeclaredField("startEpochMs");
-        start.setAccessible(true);
-        start.setLong(engine.getTimer(), System.currentTimeMillis() - 60_000L);
+    private record TimedGame(GameEngine engine, AtomicLong time) {
+        void expire() { time.addAndGet(60_000_000_000L); }
     }
 
     private static void expiredFlag() throws Exception {
-        GameEngine engine = startedEngine(timedSettings());
+        TimedGame engineFixture = startedEngine(timedSettings());
+        GameEngine engine = engineFixture.engine();
         Cell target = engine.getBoard().getCell(0, 1);
-        expire(engine);
+        engineFixture.expire();
         expectLoss(() -> engine.toggleFlag(0, 1));
         require(target.isFlagged(), "Timeout must leave the flag unchanged");
         requireLost(engine);
     }
 
     private static void expiredReveal() throws Exception {
-        GameEngine engine = startedEngine(timedSettings());
+        TimedGame engineFixture = startedEngine(timedSettings());
+        GameEngine engine = engineFixture.engine();
         engine.toggleFlag(0, 1);
-        engine.getPlayer().addDebuff("FREEZE");
-        expire(engine);
+        engine.getPlayer().addDebuff(Debuff.FREEZE);
+        engineFixture.expire();
         expectLoss(() -> engine.revealCell(0, 1));
         require(!engine.getBoard().getCell(0, 1).isRevealed(), "Timeout must not reveal the safe target");
-        require(engine.getPlayer().hasDebuff("FREEZE"), "Timeout must not consume Freeze");
+        require(engine.getPlayer().hasDebuff(Debuff.FREEZE), "Timeout must not consume Freeze");
         require(engine.getBoard().getRevealedSafeCells() == 1, "Timeout must not increase safe reveals");
         requireLost(engine);
     }
 
     private static void expiredUndo() throws Exception {
-        GameEngine engine = startedEngine(timedSettings());
+        TimedGame engineFixture = startedEngine(timedSettings());
+        GameEngine engine = engineFixture.engine();
         engine.getPlayer().setUndoAvailable(true);
-        expire(engine);
+        engineFixture.expire();
         expectLoss(() -> engine.useUndo());
         require(engine.getPlayer().isUndoAvailable(), "Timeout must not consume the token");
         requireLost(engine);
     }
 
     private static void expiredInvalidCoordinates() throws Exception {
-        GameEngine revealEngine = startedEngine(timedSettings());
-        expire(revealEngine);
+        TimedGame revealEngineFixture = startedEngine(timedSettings());
+        GameEngine revealEngine = revealEngineFixture.engine();
+        revealEngineFixture.expire();
         expectLoss(() -> revealEngine.revealCell(-1, 0));
         requireLost(revealEngine);
 
-        GameEngine flagEngine = startedEngine(timedSettings());
-        expire(flagEngine);
+        TimedGame flagEngineFixture = startedEngine(timedSettings());
+        GameEngine flagEngine = flagEngineFixture.engine();
+        flagEngineFixture.expire();
         expectLoss(() -> flagEngine.toggleFlag(-1, 0));
         requireLost(flagEngine);
     }
 
     private static void expiredPoll() throws Exception {
-        GameEngine engine = startedEngine(timedSettings());
+        TimedGame engineFixture = startedEngine(timedSettings());
+        GameEngine engine = engineFixture.engine();
         int score = engine.getPlayer().getScore();
         int lives = engine.getPlayer().getLives();
-        expire(engine);
+        engineFixture.expire();
         expectLoss(engine::checkTimeLimit);
         require(engine.getPlayer().getScore() == score, "Polling must not change the score");
         require(engine.getPlayer().getLives() == lives, "Polling must not apply cell damage");
@@ -145,7 +151,8 @@ public final class TimeLimitTests {
     }
 
     private static void unexpiredPoll() throws Exception {
-        GameEngine engine = startedEngine(timedSettings());
+        TimedGame engineFixture = startedEngine(timedSettings());
+        GameEngine engine = engineFixture.engine();
         engine.checkTimeLimit();
         require(engine.getState() == GameState.IN_PROGRESS, "An unexpired game must continue");
         require(engine.getBoard().getRevealedSafeCells() == 1, "Polling must not perform a move");
@@ -154,8 +161,9 @@ public final class TimeLimitTests {
     }
 
     private static void unlimitedPoll() throws Exception {
-        GameEngine engine = startedEngine(GameSettings.beginner());
-        expire(engine);
+        TimedGame engineFixture = startedEngine(GameSettings.beginner());
+        GameEngine engine = engineFixture.engine();
+        engineFixture.expire();
         engine.checkTimeLimit();
         engine.toggleFlag(0, 1);
         require(engine.getState() == GameState.IN_PROGRESS, "Unlimited games must stay active");
@@ -163,13 +171,15 @@ public final class TimeLimitTests {
     }
 
     private static void finishedPoll() throws Exception {
-        GameEngine lost = startedEngine(timedSettings());
-        expire(lost);
+        TimedGame lostFixture = startedEngine(timedSettings());
+        GameEngine lost = lostFixture.engine();
+        lostFixture.expire();
         expectLoss(lost::checkTimeLimit);
         lost.checkTimeLimit();
         requireLost(lost);
 
-        GameEngine won = startedEngine(GameSettings.beginner());
+        TimedGame wonFixture = startedEngine(GameSettings.beginner());
+        GameEngine won = wonFixture.engine();
         try {
             for (Cell cell : won.getBoard().getAllCells()) {
                 if (cell instanceof NormalCell && !cell.isRevealed()) {
@@ -189,8 +199,9 @@ public final class TimeLimitTests {
     }
 
     private static void expiredConsole(String command) throws Exception {
-        GameEngine engine = startedEngine(timedSettings());
-        expire(engine);
+        TimedGame engineFixture = startedEngine(timedSettings());
+        GameEngine engine = engineFixture.engine();
+        engineFixture.expire();
         InputStream originalInput = System.in;
         PrintStream originalOutput = System.out;
         ByteArrayOutputStream output = new ByteArrayOutputStream();

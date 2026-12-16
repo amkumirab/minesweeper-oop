@@ -25,7 +25,17 @@ public final class ConsoleInputTests {
                 new Case("EOF during gameplay exits cleanly", setup, true, "Game started!"),
                 new Case("EOF after invalid gameplay input exits cleanly", setup + "reveal x y\n", true, "Coordinates must be integers"),
                 new Case("EOF at replay exits cleanly", replay.toString(), true, "Play again?"),
-                new Case("Quit still exits normally", setup + "quit\n", false, "Thanks for playing!"));
+                new Case("Quit still exits normally", setup + "quit\n", false, "Thanks for playing!"),
+                new Case("Hidden cell can be flagged and unflagged", setup + "flag 1 1\nflag 1 1\nquit\n", false,
+                        "Flag placed at (1, 1).", "Flag removed at (1, 1).", "Thanks for playing!"),
+                new Case("No success message when flagging an open cell", setup
+                        + "flag 1 2\nreveal 1 1\nflag 1 1\nquit\n", false,
+                        "Flag placed at (1, 2).", "already revealed; flag unchanged", "Thanks for playing!"),
+                new Case("Flag estimate is labelled and cannot go below zero", setup
+                        + "flag 1 1\nflag 1 2\nflag 1 3\nflag 1 4\nflag 1 5\nflag 1 6\n"
+                        + "flag 1 7\nflag 1 8\nflag 1 9\nflag 2 1\nflag 2 2\nquit\n", false, "Flag estimate: 0"),
+                new Case("Invalid setup is not replaced silently", "Player\n4\n5\n5\n16\ny\n1\nn\nn\nn\n"
+                        + "2\nn\nn\nn\nn\nquit\n", false, "choose settings again"));
         int failures = 0;
         for (Case test : cases) {
             try {
@@ -53,9 +63,22 @@ public final class ConsoleInputTests {
             System.setOut(originalOutput);
         }
         String text = output.toString(StandardCharsets.UTF_8);
-        if (!text.contains(test.prompt())) throw new AssertionError("The intended input stage was not reached");
+        int start = 0;
+        for (String feedback : test.feedback()) {
+            int found = text.indexOf(feedback, start);
+            if (found < 0) throw new AssertionError("Missing or out-of-order feedback: " + feedback);
+            start = found + feedback.length();
+        }
+        if (test.name().equals("No success message when flagging an open cell")
+                && (text.contains("Flag placed at (1, 1)") || text.contains("Flag removed at (1, 1)")
+                || text.contains("Play again?"))) {
+            throw new AssertionError("Flagging an open cell must not report success or reach replay");
+        }
         if (text.contains("Input closed.") != test.eof()) throw new AssertionError("Unexpected EOF feedback");
+        if (text.contains("Flag estimate: -") || text.contains("🚩 Flag toggled")) {
+            throw new AssertionError("Console must not report an inconsistent flag state");
+        }
     }
 
-    private record Case(String name, String input, boolean eof, String prompt) {}
+    private record Case(String name, String input, boolean eof, String... feedback) {}
 }

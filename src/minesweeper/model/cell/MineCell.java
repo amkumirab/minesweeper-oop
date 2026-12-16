@@ -1,5 +1,7 @@
 package minesweeper.model.cell;
 
+import java.util.Objects;
+
 import minesweeper.interfaces.Explodable;
 import minesweeper.model.Board;
 import minesweeper.model.Board.CellRevealOutcome;
@@ -27,18 +29,25 @@ public class MineCell extends Cell implements Explodable {
 
     @Override
     protected CellRevealOutcome onReveal(Player player, Board<? extends Cell> board) {
-        explode(player);
+        detonate(player);
         return CellRevealOutcome.MINE;
     }
 
     // ── Explodable ───────────────────────────────────────────────────────────
 
     /**
-     * Detonates the mine: the player loses one life.
-     * Polymorphism (overriding): different from TrapCell's explode().
+     * Detonates a detached mine without opening it. A spent mine cannot be installed.
+     * Override onReveal(), not this detached capability, to customize gameplay.
      */
     @Override
     public void explode(Player player) {
+        requireUnplaced();
+        detonate(player);
+    }
+
+    private void detonate(Player player) {
+        Objects.requireNonNull(player, "player");
+        if (triggered) return;
         this.triggered = true;
         player.loseLife();
     }
